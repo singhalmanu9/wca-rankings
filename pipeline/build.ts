@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { METRICS, type MetricContext, type MetricValue, type Round } from "./metrics.ts";
+import { CATEGORIES, METRICS, type MetricContext, type MetricValue, type Round } from "./metrics.ts";
 import { IntColumn, readTsv, scanTsv } from "./tsv.ts";
 import type { EventFormat, EventInfo } from "./units.ts";
 import { regionKeyForContinent, rankRegions, regionRanks, type RankedEntry } from "./regions.ts";
@@ -216,13 +216,16 @@ async function main() {
   const order = groupChronologically(n, events.length, personId.length, ev, pe, dy, rd);
   log("sorted");
 
-  const ctx: MetricContext = { today, lastWorldsDay: worlds.day };
+  const year = exportDate.getUTCFullYear();
+  const yearStartDay = dayOf(year, 1, 1);
+  const ctx: MetricContext = { today, lastWorldsDay: worlds.day, yearStartDay };
   // The same rankings as of MOVEMENT_DAYS ago, for the movement arrows: only
   // competitions that started by then, and "today" moved back too.
   const compareDay = today - MOVEMENT_DAYS;
   const prevCtx: MetricContext = {
     today: compareDay,
     lastWorldsDay: Math.max(...worldsDays.filter((d) => d <= compareDay)),
+    yearStartDay,
   };
   rmSync(OUT_DIR, { recursive: true, force: true });
   mkdirSync(OUT_DIR, { recursive: true });
@@ -300,6 +303,20 @@ async function main() {
       continue;
     }
 
+    // Metrics limited to the world top N of another metric (e.g. by PR), now and back then.
+    for (const m of metrics) {
+      if (!m.qualifier) continue;
+      const by = m.qualifier.metric(event);
+      for (const [vals, ents] of [
+        [values, entries],
+        [prevValues, prevEntries],
+      ] as const) {
+        const allowed = topPeople(ents[by] ?? [], m.qualifier.top);
+        ents[m.key] = ents[m.key]!.filter((x) => allowed.has(x.person));
+        for (const [p, rec] of vals) if (!allowed.has(p)) delete rec[m.key];
+      }
+    }
+
     // Everyone in the top N of any metric, per region.
     const members = rankRegions(entries, regionsOf, TOP_N);
     const prevRanks = Object.fromEntries(
@@ -365,7 +382,15 @@ async function main() {
           crownsFrom: crownWorlds ? { id: crownWorlds.id, name: crownWorlds.name, date: isoDay(crownWorlds.day) } : undefined,
         }
       : undefined,
-    metrics: METRICS.map(({ key, label, blurb, description }) => ({ key, label, blurb, description })),
+    categories: CATEGORIES,
+    metrics: METRICS.map(({ key, label, category, blurb, description, records }) => ({
+      key,
+      label: label.replace("{year}", String(year)),
+      category,
+      blurb,
+      description,
+      ...(records === false ? { records: false } : {}),
+    })),
     events: eventMeta,
     continents: [...continents]
       .map(([id, name]) => ({ key: regionKeyForContinent(id), name }))
@@ -384,6 +409,14 @@ async function main() {
 const MOVEMENT_DAYS = 10;
 
 const round4 = (x: number) => Math.round(x * 10_000) / 10_000;
+
+/** People ranked in the top `top` of these entries (lower sort is better), ties at the cutoff included. */
+function topPeople(entries: readonly RankedEntry[], top: number): Set<number> {
+  const sorted = [...entries].sort((a, b) => a.sort - b.sort);
+  if (sorted.length <= top) return new Set(sorted.map((e) => e.person));
+  const cutoff = sorted[top - 1]!.sort;
+  return new Set(sorted.filter((e) => e.sort <= cutoff).map((e) => e.person));
+}
 
 /**
  * Row order grouped by (event, person), chronological within each group.

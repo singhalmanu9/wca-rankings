@@ -11,7 +11,7 @@ const FMC = ev("333fm", "number");
 const MBLD = ev("333mbf", "multi");
 
 const TODAY = 20_000;
-const ctx: MetricContext = { today: TODAY, lastWorldsDay: TODAY - 500 };
+const ctx: MetricContext = { today: TODAY, lastWorldsDay: TODAY - 500, yearStartDay: TODAY - 200 };
 const metric = (key: string) => METRICS.find((m) => m.key === key)!;
 
 function round(day: number, attempts: number[], opts: Partial<Round> = {}): Round {
@@ -257,5 +257,66 @@ describe("week-over-week movement", () => {
     expect(movement({ s: 1, d: "1:02.00", pr: 1, pd: "1:01.50" }, 3, "Nov 18").detail).toContain("(+0.50)");
     expect(movement({ s: 1, d: "4.38", pr: 2, pd: "4.38" }, 2, "Nov 18")).toMatchObject({ kind: "same", text: "–" });
     expect(movement({ s: 1, d: "4.38" }, 7, "Nov 18")).toMatchObject({ kind: "new", text: "NEW" });
+  });
+});
+
+describe("shorter peak windows", () => {
+  const rounds = [
+    round(TODAY - 150, [900, 1000, 1100, 1200, 1300], { average: 1100 }),
+    round(TODAY - 60, [950, 1050, 1150, 1250, 1350], { average: 1150 }),
+    round(TODAY - 10, [990, 1090, 1190, 1290, 1390], { average: 1190 }),
+  ];
+  it("takes the best result inside 1, 3 and 6 months", () => {
+    expect(metric("peak1mSingle").compute(rounds, E333, ctx)?.display).toBe("9.90");
+    expect(metric("peak3mSingle").compute(rounds, E333, ctx)?.display).toBe("9.50");
+    expect(metric("peak6mAverage").compute(rounds, E333, ctx)?.display).toBe("11.00");
+    expect(metric("peak1mAverage").compute([rounds[0]!], E333, ctx)).toBeNull();
+  });
+});
+
+describe("trimmed sustained average", () => {
+  const m = metric("sustainedTrimmed");
+  const twenty = (vals: number[]) => Array.from({ length: 20 }, (_, i) => round(TODAY - 100 + i, vals.slice(i * 5, i * 5 + 5)));
+  it("drops the best and worst 5 of 100, DNFs counting as worst", () => {
+    const vals = Array.from({ length: 100 }, (_, i) => 1000 + i);
+    vals[0] = 1; // best: trimmed
+    vals[1] = -1; // DNF: trimmed as worst
+    const v = m.compute(twenty(vals), E333, ctx)!;
+    // Dropped: 1, 1002-1005 at the bottom; the DNF, 1096-1099 at the top. Kept: 1006-1095.
+    expect(v.note).toBe("1 DNF");
+    expect(v.sort).toBeCloseTo(1050.5);
+  });
+  it("is null with more DNFs than can be trimmed, and isn't offered for BLD or FMC", () => {
+    const vals = Array.from({ length: 100 }, (_, i) => (i < 6 ? -1 : 1000));
+    expect(m.compute(twenty(vals), E333, ctx)).toBeNull();
+    expect(m.applies(BLD)).toBe(false);
+    expect(m.applies(FMC)).toBe(false);
+  });
+});
+
+describe("year-to-date improvement", () => {
+  const m = metric("yearImprovement");
+  const start = ctx.yearStartDay;
+  it("is the PR drop since January 1 as a percentage of the PR going into the year", () => {
+    const rounds = [
+      round(start - 50, [1000, 1000, 1000, 1000, 1000], { average: 1000 }),
+      round(start + 10, [950, 950, 950, 950, 950], { average: 950 }),
+      round(start + 20, [900, 900, 900, 900, 900], { average: 900 }),
+    ];
+    const v = m.compute(rounds, E333, ctx)!;
+    expect(v.display).toBe("10.0%");
+    expect(v.note).toBe("10.00 → 9.00");
+    expect(v.sort).toBeCloseTo(-10);
+  });
+  it("needs a PR before the year and a better one since", () => {
+    expect(m.compute([round(start + 10, [900], { average: 900 })], E333, ctx)).toBeNull();
+    const worse = [round(start - 50, [900], { average: 900 }), round(start + 10, [950], { average: 950 })];
+    expect(m.compute(worse, E333, ctx)).toBeNull();
+  });
+  it("uses the single for blindfolded events", () => {
+    const rounds = [round(start - 50, [4000, -1, -1], { format: "3" }), round(start + 5, [3000, -1, -1], { format: "3" })];
+    expect(m.compute(rounds, BLD, ctx)?.display).toBe("25.0%");
+    expect(m.qualifier!.metric(BLD)).toBe("prSingle");
+    expect(m.qualifier!.metric(E333)).toBe("prAverage");
   });
 });

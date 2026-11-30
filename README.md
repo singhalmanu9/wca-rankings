@@ -2,21 +2,26 @@
 
 Rankings for every official WCA event that weigh recent results more than old
 ones, instead of only all-time PR single and average. Filter by world,
-continent or country and sort by any ranking system.
+continent or country, sort by any ranking system, and pick which ones show as
+columns (the choice is saved in your browser; PR single and average always show).
 
 Live at https://singhalmanu9.github.io/wca-rankings/
 
 ## Ranking systems
 
+Grouped as in the Columns drawer:
+
 | Column | What it measures |
 |---|---|
-| PR single / average | All-time bests, as on the official rankings (for reference). Hover any PR-style value for the competition and how long ago it was |
 | Peak single / average since Worlds | Bests at competitions starting on or after the latest World Championship |
 | Peak Mo5R since Worlds | Best mean of 5 consecutive round results since the latest World Championship; a DNF round makes the window DNF |
-| 12-month peak single / average | Bests at competitions that started in the last 12 months |
+| 1/3/6/12-month peak single / average | Bests at competitions that started in the last 30, 91, 182 or 365 days |
 | XP weighted mean | Exponentially weighted mean of every successful round result, weight halving every 3 months; needs 3 rounds and one in the last year |
 | Sustained average | Last 100 attempts (50 for 6x6, 7x7, FMC, 4BLD, 5BLD, MBLD): plain mean of the successful solves, nothing trimmed; DNFs are left out and shown as a count (accuracy for FMC and blindfolded). DNS never counts |
+| Trimmed sustained average | The same attempts, averaged WCA-style: best and worst 5% dropped, DNFs count as worst, too many DNFs makes it a DNF. Not offered for FMC and blindfolded |
 | Last 10 rounds | Mean of the last 10 round results; DNF rounds and missed cutoffs use a slot but aren't averaged, and then the count is shown |
+| 2026 improvement | How much the PR dropped since January 1, as a percentage of the PR going into the year (PR average; PR single for blindfolded). Only the current world top 200 by that PR are ranked. The year follows the export date |
+| PR single / average | All-time bests, as on the official rankings (for reference). Hover any PR-style value for the competition and how long ago it was |
 
 "Round result" is the round average, except for blindfolded events, where it's
 the round's best single. Best-of rounds of other events are skipped. The

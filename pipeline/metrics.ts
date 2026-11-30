@@ -37,6 +37,8 @@ export interface MetricContext {
   today: number;
   /** Start day of the most recent World Championship on or before today. */
   lastWorldsDay: number;
+  /** January 1 of the current year (the year of the export), for year-to-date metrics. */
+  yearStartDay: number;
 }
 
 export interface MetricValue {
@@ -49,10 +51,28 @@ export interface MetricValue {
   at?: { comp: number; day: number };
 }
 
+/** Drawer groups on the site, in display order. Columns follow METRICS order. */
+export const CATEGORIES = [
+  { key: "worlds", label: "Since Worlds" },
+  { key: "peaks", label: "Recent peaks" },
+  { key: "form", label: "Form and consistency" },
+  { key: "improvement", label: "Recent improvement" },
+  { key: "records", label: "All-time records" },
+] as const;
+export type CategoryKey = (typeof CATEGORIES)[number]["key"];
+
 export interface Metric {
   key: string;
-  /** Column header. */
+  /** Column header. "{year}" is replaced with the export's year. */
   label: string;
+  category: CategoryKey;
+  /**
+   * Only rank people placed in the top `top` worldwide (ties included) by
+   * another metric of the same event, e.g. the current PR.
+   */
+  qualifier?: { metric(ev: EventInfo): string; top: number };
+  /** False when "best in region" tags (WR, NR...) make no sense for this metric. */
+  records?: boolean;
   /** One line for the generated graphic. */
   blurb: string;
   /** One-paragraph explanation shown on the site. */
@@ -64,6 +84,12 @@ export interface Metric {
 // ---- Tunable parameters ----------------------------------------------------
 
 export const RECENT_WINDOW_DAYS = 365;
+/** Shorter peak windows: about 1, 3 and 6 months. */
+export const PEAK_WINDOWS = [
+  { months: 1, days: 30 },
+  { months: 3, days: 91 },
+  { months: 6, days: 182 },
+] as const;
 export const DECAY_HALF_LIFE_DAYS = 365.25 / 4;
 export const DECAY_MIN_ROUNDS = 3;
 export const DECAY_REQUIRE_WITHIN_DAYS = 365;
@@ -71,6 +97,10 @@ export const DECAY_REQUIRE_WITHIN_DAYS = 365;
 export const SUSTAINED_ATTEMPTS = 100;
 export const SUSTAINED_ATTEMPTS_SHORT = 50;
 export const SUSTAINED_SHORT_EVENTS = new Set(["333fm", "444bf", "555bf", "333mbf", "666", "777"]);
+/** Fraction dropped from each end of the trimmed sustained average (rounded up). */
+export const SUSTAINED_TRIM_FRACTION = 0.05;
+/** Year-to-date improvement only ranks the current top this many by PR, worldwide. */
+export const IMPROVEMENT_TOP = 200;
 export const LAST_ROUNDS = 10;
 /** Window length of Peak Mo5R since Worlds. */
 export const MO5R_ROUNDS = 5;
@@ -129,28 +159,56 @@ function latestDay(rounds: readonly Round[]): number {
   return rounds.length === 0 ? -Infinity : rounds[rounds.length - 1]!.day;
 }
 
+/** The last 100 (or 50) attempts, newest first, never counting DNS; null when there aren't enough or they're stale. */
+function sustainedAttempts(rounds: readonly Round[], ev: EventInfo, ctx: MetricContext): number[] | null {
+  if (latestDay(rounds) < ctx.today - ACTIVE_WITHIN_DAYS) return null;
+  const want = SUSTAINED_SHORT_EVENTS.has(ev.id) ? SUSTAINED_ATTEMPTS_SHORT : SUSTAINED_ATTEMPTS;
+  const attempts: number[] = [];
+  for (let i = rounds.length - 1; i >= 0 && attempts.length < want; i--) {
+    const a = rounds[i]!.attempts;
+    for (let j = a.length - 1; j >= 0 && attempts.length < want; j--) {
+      const v = a[j]!;
+      if (v > 0 || v === DNF) attempts.push(v);
+    }
+  }
+  return attempts.length < want ? null : attempts;
+}
+
+/** Improvement is measured on the PR the event is ranked by: single for blindfolded events, average otherwise. */
+export const improvementBasis = (ev: EventInfo): "single" | "average" =>
+  BEST_SINGLE_ROUND_EVENTS.has(ev.id) ? "single" : "average";
+
+function peakPair(months: number, days: number): Metric[] {
+  const span = months === 1 ? "month" : `${months} months`;
+  return [
+    {
+      key: `peak${months}mSingle`,
+      label: `${months}-month peak single`,
+      category: "peaks",
+      blurb: `Best single in the last ${span}`,
+      description: `Best single at competitions that started in the last ${span} (${days} days).`,
+      applies: () => true,
+      compute: (rounds, ev, ctx) => bestSingle(rounds, ev, ctx.today - days),
+    },
+    {
+      key: `peak${months}mAverage`,
+      label: `${months}-month peak average`,
+      category: "peaks",
+      blurb: `Best average in the last ${span}`,
+      description: `Best average at competitions that started in the last ${span} (${days} days).`,
+      applies: hasAverage,
+      compute: (rounds, ev, ctx) => bestAverage(rounds, ev, ctx.today - days),
+    },
+  ];
+}
+
 // ---- The ranking systems ---------------------------------------------------
 
 export const METRICS: Metric[] = [
   {
-    key: "prSingle",
-    label: "PR single",
-    blurb: "All-time best single, as on the official WCA rankings",
-    description: "All-time best single, exactly as on the official WCA rankings. Shown for reference.",
-    applies: () => true,
-    compute: (rounds, ev) => bestSingle(rounds, ev, -Infinity),
-  },
-  {
-    key: "prAverage",
-    label: "PR average",
-    blurb: "All-time best average, as on the official WCA rankings",
-    description: "All-time best average, exactly as on the official WCA rankings. Shown for reference.",
-    applies: hasAverage,
-    compute: (rounds, ev) => bestAverage(rounds, ev, -Infinity),
-  },
-  {
     key: "worldsSingle",
     label: "Peak single since Worlds",
+    category: "worlds",
     blurb: "Best single since the last World Championship",
     description:
       "Best single at competitions starting on or after the most recent WCA World Championship (that championship included).",
@@ -160,6 +218,7 @@ export const METRICS: Metric[] = [
   {
     key: "worldsAverage",
     label: "Peak average since Worlds",
+    category: "worlds",
     blurb: "Best average or mean since the last World Championship",
     description:
       "Best average at competitions starting on or after the most recent WCA World Championship (that championship included).",
@@ -169,6 +228,7 @@ export const METRICS: Metric[] = [
   {
     key: "peakMo5r",
     label: "Peak Mo5R since Worlds",
+    category: "worlds",
     blurb: "Best mean of 5 rounds in a row since Worlds; a DNF round breaks the run",
     description:
       "Best mean of 5 consecutive rounds since the most recent World Championship (the round average; the best single for blindfolded events; best-of rounds of other events are skipped). " +
@@ -195,9 +255,11 @@ export const METRICS: Metric[] = [
       };
     },
   },
+  ...PEAK_WINDOWS.flatMap((w) => peakPair(w.months, w.days)),
   {
     key: "recentSingle",
     label: "12-month peak single",
+    category: "peaks",
     blurb: "Best single in the last 12 months",
     description: "Best single at competitions that started in the last 12 months (a peak, not an average over the year).",
     applies: () => true,
@@ -206,6 +268,7 @@ export const METRICS: Metric[] = [
   {
     key: "recentAverage",
     label: "12-month peak average",
+    category: "peaks",
     blurb: "Best average in the last 12 months",
     description: "Best average at competitions that started in the last 12 months (a peak, not an average over the year).",
     applies: hasAverage,
@@ -214,6 +277,7 @@ export const METRICS: Metric[] = [
   {
     key: "decayed",
     label: "XP weighted mean",
+    category: "form",
     blurb: "Weight recent rounds exponentially more than past rounds, halving every 3 months",
     description:
       "XP = exponential. Weighted mean of every successful round result (the round average; the best single for blindfolded events), where a result's weight halves every 3 months. " +
@@ -241,6 +305,7 @@ export const METRICS: Metric[] = [
   {
     key: "sustained",
     label: "Sustained average",
+    category: "form",
     blurb: "Mean of the last 100 solves (50 for long events)",
     description:
       "Speed over a long stretch: the last 100 official attempts (last 50 for 6x6, 7x7, FMC, 4BLD, 5BLD and Multi-Blind), never counting DNS. " +
@@ -249,18 +314,8 @@ export const METRICS: Metric[] = [
       "Requires the full number of attempts and a result in the last 2 years.",
     applies: () => true,
     compute(rounds, ev, ctx) {
-      if (latestDay(rounds) < ctx.today - ACTIVE_WITHIN_DAYS) return null;
-      const want = SUSTAINED_SHORT_EVENTS.has(ev.id) ? SUSTAINED_ATTEMPTS_SHORT : SUSTAINED_ATTEMPTS;
-      const attempts: number[] = [];
-      for (let i = rounds.length - 1; i >= 0 && attempts.length < want; i--) {
-        const a = rounds[i]!.attempts;
-        for (let j = a.length - 1; j >= 0 && attempts.length < want; j--) {
-          const v = a[j]!;
-          if (v > 0 || v === DNF) attempts.push(v);
-        }
-      }
-      if (attempts.length < want) return null;
-
+      const attempts = sustainedAttempts(rounds, ev, ctx);
+      if (!attempts) return null;
       const ok = attempts.filter((v) => v > 0).map((v) => singleNatural(ev, v));
       if (ok.length === 0) return null;
       const mean = ok.reduce((sum, v) => sum + v, 0) / ok.length;
@@ -274,8 +329,35 @@ export const METRICS: Metric[] = [
     },
   },
   {
+    key: "sustainedTrimmed",
+    label: "Trimmed sustained average",
+    category: "form",
+    blurb: "Last 100 solves (50 for long events), best and worst 5% dropped",
+    description:
+      "The same last 100 official attempts as the sustained average (last 50 for 6x6 and 7x7), averaged WCA-style: " +
+      "the best and worst 5% are dropped and DNFs count as the worst, so more DNFs than can be trimmed makes it a DNF. " +
+      "Not offered for FMC and blindfolded events, where DNFs are too common to trim. " +
+      "Requires the full number of attempts and a result in the last 2 years.",
+    applies: (ev) => !HIGH_DNF_EVENTS.has(ev.id),
+    compute(rounds, ev, ctx) {
+      const attempts = sustainedAttempts(rounds, ev, ctx);
+      if (!attempts) return null;
+      const want = attempts.length;
+      const trim = Math.ceil(want * SUSTAINED_TRIM_FRACTION);
+      const dnfs = attempts.filter((v) => v === DNF).length;
+      if (dnfs > trim) return null; // a DNF average isn't ranked
+      const kept = attempts
+        .map((v) => (v === DNF ? Infinity : singleNatural(ev, v)))
+        .sort((a, b) => a - b)
+        .slice(trim, want - trim);
+      const mean = kept.reduce((sum, v) => sum + v, 0) / kept.length;
+      return { sort: naturalSortKey(ev, mean), display: formatNatural(ev, mean), note: dnfs ? `${dnfs} DNF` : undefined };
+    },
+  },
+  {
     key: "last10",
     label: "Last 10 rounds",
+    category: "form",
     blurb: "Mean of the last 10 round results, irrespective of recency",
     description:
       "Plain mean of the results of the last 10 rounds (the round average; the best single for blindfolded events; best-of rounds of other events are skipped). " +
@@ -295,5 +377,60 @@ export const METRICS: Metric[] = [
       const mean = ok.reduce((s, v) => s + v, 0) / ok.length;
       return { sort: naturalSortKey(ev, mean), display: formatNatural(ev, mean), note: ok.length < LAST_ROUNDS ? `${ok.length}/${LAST_ROUNDS} rounds` : undefined };
     },
+  },
+  {
+    key: "yearImprovement",
+    label: "{year} improvement",
+    category: "improvement",
+    blurb: "How much faster the PR got this year, as a percentage",
+    description:
+      "How much the PR dropped since January 1, as a percentage of the PR going into the year. " +
+      "Uses the PR average (the PR single for blindfolded events). " +
+      "Only the current world top 200 by that PR are ranked, and only people who already had a PR before this year and have beaten it. " +
+      "The note shows the PR going into the year and the PR now; hover the value for where the new PR was set.",
+    records: false,
+    qualifier: { metric: (ev) => (improvementBasis(ev) === "single" ? "prSingle" : "prAverage"), top: IMPROVEMENT_TOP },
+    applies: (ev) => ev.format !== "multi",
+    compute(rounds, ev, ctx) {
+      const single = improvementBasis(ev) === "single";
+      const pick = single ? (r: Round) => r.best : (r: Round) => r.average;
+      const natural = (v: number) => (single ? singleNatural(ev, v) : averageNatural(ev, v));
+      const format = (v: number) => (single ? formatSingle(ev, v) : formatAverage(ev, v));
+      let before: Round | null = null;
+      for (const r of rounds) {
+        if (r.day >= ctx.yearStartDay) break;
+        const v = pick(r);
+        if (v > 0 && (!before || v < pick(before))) before = r;
+      }
+      if (!before) return null;
+      const now = bestRound(rounds, ctx.yearStartDay, pick);
+      if (!now || pick(now) >= pick(before)) return null;
+      const from = natural(pick(before));
+      const pct = ((from - natural(pick(now))) / from) * 100;
+      return {
+        sort: -pct,
+        display: `${pct.toFixed(1)}%`,
+        note: `${format(pick(before))} → ${format(pick(now))}`,
+        at: { comp: now.comp, day: now.day },
+      };
+    },
+  },
+  {
+    key: "prSingle",
+    label: "PR single",
+    category: "records",
+    blurb: "All-time best single, as on the official WCA rankings",
+    description: "All-time best single, exactly as on the official WCA rankings. Shown for reference.",
+    applies: () => true,
+    compute: (rounds, ev) => bestSingle(rounds, ev, -Infinity),
+  },
+  {
+    key: "prAverage",
+    label: "PR average",
+    category: "records",
+    blurb: "All-time best average, as on the official WCA rankings",
+    description: "All-time best average, exactly as on the official WCA rankings. Shown for reference.",
+    applies: hasAverage,
+    compute: (rounds, ev) => bestAverage(rounds, ev, -Infinity),
   },
 ];
