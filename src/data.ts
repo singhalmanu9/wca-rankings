@@ -16,7 +16,17 @@ export interface Meta {
     /** The podium crowned in the field view: the Worlds before this one. */
     crownsFrom?: { id: string; name: string; date: string };
   };
-  metrics: { key: string; label: string; blurb?: string; description: string }[];
+  /** Column-picker groups, in display order. */
+  categories: { key: string; label: string }[];
+  metrics: {
+    key: string;
+    label: string;
+    category: string;
+    blurb?: string;
+    description: string;
+    /** False when region-best tags (WR, NR...) don't apply. */
+    records?: boolean;
+  }[];
   events: { id: string; name: string; metrics: string[]; regions: string[] }[];
   continents: { key: string; name: string }[];
   countries: { key: string; name: string; continent: string }[];

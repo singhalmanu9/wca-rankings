@@ -3,6 +3,7 @@ import { EVENT_SHORT, loadMeta, loadRegion, movement, rank, shortDate, recordTag
 import { Crown } from "./crown";
 import { Flag } from "./flags";
 import { GraphicDialog, type GraphicData } from "./graphic";
+import { ALWAYS_COLUMNS, ColumnDrawer, ColumnsIcon, MenuIcon, PageMenu, loadColumns, saveColumns, type PageKey } from "./drawers";
 
 interface Selection {
   event: string;
@@ -32,6 +33,13 @@ export function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
+  const [page, setPage] = useState<PageKey>("rankings");
+  const [picked, setPickedState] = useState<string[]>(loadColumns);
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const setPicked = (keys: string[]) => {
+    setPickedState(keys);
+    saveColumns(keys);
+  };
 
   useEffect(() => {
     loadMeta()
@@ -55,33 +63,76 @@ export function App() {
     return () => removeEventListener("hashchange", onHash);
   }, [meta]);
 
-  if (error) return <Shell><p class="error">Couldn't load rankings: {error}</p></Shell>;
-  if (!meta || !sel) return <Shell><p class="muted">Loading…</p></Shell>;
+  const shell = { page, setPage };
+  if (error) return <Shell {...shell}><p class="error">Couldn't load rankings: {error}</p></Shell>;
+  if (!meta || !sel) return <Shell {...shell}><p class="muted">Loading…</p></Shell>;
 
   const update = (patch: Partial<Selection>) => setSel(resolve(meta, { ...sel, ...patch }));
+  const ev = meta.events.find((e) => e.id === sel.event)!;
+  // The sorted stat, the picked stats and the PRs, in drawer order.
+  const shown = new Set([...picked, ...ALWAYS_COLUMNS, sel.metric]);
+  const visible = meta.metrics.filter((m) => ev.metrics.includes(m.key) && shown.has(m.key)).map((m) => m.key);
   return (
-    <Shell meta={meta}>
-      <Controls meta={meta} sel={sel} update={update} />
-      <div class="table-bar">
-        <Freshness meta={meta} />
-        <GraphicButton meta={meta} sel={sel} />
-      </div>
-      <Rankings meta={meta} sel={sel} update={update} />
+    <Shell meta={meta} {...shell}>
+      {page === "rankings" && (
+        <>
+          <Controls meta={meta} sel={sel} update={update} />
+          <div class="table-bar">
+            <Freshness meta={meta} />
+            <div class="table-actions">
+              <button type="button" class="info-btn columns-btn" onClick={() => setColumnsOpen(true)}>
+                <ColumnsIcon />
+                Columns <span class="count">{visible.length}</span>
+              </button>
+              <GraphicButton meta={meta} sel={sel} />
+            </div>
+          </div>
+          <Rankings meta={meta} sel={sel} update={update} visible={visible} />
+          {columnsOpen && (
+            <ColumnDrawer
+              meta={meta}
+              eventMetrics={ev.metrics}
+              eventName={EVENT_SHORT[ev.id] ?? ev.name}
+              sorted={sel.metric}
+              picked={picked}
+              setPicked={setPicked}
+              onClose={() => setColumnsOpen(false)}
+            />
+          )}
+        </>
+      )}
     </Shell>
   );
 }
 
-function Shell({ meta, children }: { meta?: Meta; children: preact.ComponentChildren }) {
+function Shell({
+  meta,
+  page,
+  setPage,
+  children,
+}: {
+  meta?: Meta;
+  page: PageKey;
+  setPage: (p: PageKey) => void;
+  children: preact.ComponentChildren;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const exportDate = meta ? new Date(meta.exportDate).toLocaleDateString(undefined, { dateStyle: "long" }) : null;
   return (
     <div class="page">
       <header>
-        <h1>Recency Weighted Rankings</h1>
+        <div class="title-row">
+          <button type="button" class="menu-btn" aria-label="Pages" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+            <MenuIcon />
+          </button>
+          <h1>Recency Weighted Rankings</h1>
+        </div>
         <p class="muted">
           WCA rankings that care about what you've done lately, not just your all-time PR. Pick an event, a region and a
-          ranking system; click any column to sort by it.
+          ranking system; click any column to sort by it, and use Columns to choose which stats to show.
         </p>
       </header>
+      {menuOpen && <PageMenu page={page} setPage={setPage} onClose={() => setMenuOpen(false)} />}
       <main>{children}</main>
       {meta && (
         <footer class="muted">
@@ -178,7 +229,17 @@ function describeWhen(date: string): string {
   return `${formatted} · ${ago}`;
 }
 
-function Rankings({ meta, sel, update }: { meta: Meta; sel: Selection; update: (p: Partial<Selection>) => void }) {
+function Rankings({
+  meta,
+  sel,
+  update,
+  visible,
+}: {
+  meta: Meta;
+  sel: Selection;
+  update: (p: Partial<Selection>) => void;
+  visible: string[];
+}) {
   const [file, setFile] = useState<RegionFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
@@ -206,10 +267,14 @@ function Rankings({ meta, sel, update }: { meta: Meta; sel: Selection; update: (
 
   const ev = meta.events.find((e) => e.id === sel.event)!;
   // The column being ranked by comes first, right next to the name.
-  const all = meta.metrics.filter((m) => ev.metrics.includes(m.key));
+  const all = meta.metrics.filter((m) => visible.includes(m.key));
   const columns = [...all.filter((m) => m.key === sel.metric), ...all.filter((m) => m.key !== sel.metric)];
+  const tagged = useMemo(
+    () => ev.metrics.filter((k) => meta.metrics.find((m) => m.key === k)?.records !== false),
+    [ev, meta],
+  );
   const countryName = useMemo(() => new Map(meta.countries.map((c) => [c.key.toUpperCase(), c.name])), [meta]);
-  const bests = useMemo(() => (file ? regionBests(file.rows, ev.metrics) : new Map<string, number>()), [file, ev]);
+  const bests = useMemo(() => (file ? regionBests(file.rows, tagged) : new Map<string, number>()), [file, tagged]);
   const tag = recordTag(sel.region);
   const moveSince = meta.movement ? shortDate(meta.movement.since) : "";
   const ranked = useMemo(() => (file ? rank(file.rows, sel.metric, meta.topN) : []), [file, sel.metric, meta.topN]);
@@ -404,7 +469,7 @@ function MetricInfo({ metric }: { metric: { key: string; label: string; descript
         onBlur={() => setHover(false)}
       >
         <span class="info-icon" aria-hidden="true">i</span>
-        <span class="info-text">What does this mean?</span>
+        <span class="info-text">What does this stat mean?</span>
       </button>
       {open && (
         <div class={alignRight ? "popover right" : "popover"} id="metric-info" role="tooltip">
@@ -443,6 +508,7 @@ function GraphicButton({ meta, sel }: { meta: Meta; sel: Selection }) {
     const file = await loadRegion(sel.event, sel.region);
     const rows = rank(file.rows, sel.metric, meta.topN).slice(0, 10);
     if (rows.length === 0) return;
+    const metric = meta.metrics.find((m) => m.key === sel.metric)!;
     const region =
       sel.region === "world"
         ? "World"
@@ -452,12 +518,12 @@ function GraphicButton({ meta, sel }: { meta: Meta; sel: Selection }) {
     setData({
       event: meta.events.find((e) => e.id === sel.event)!.name,
       region,
-      metric: meta.metrics.find((m) => m.key === sel.metric)!.label,
+      metric: metric.label,
       metricKey: sel.metric,
-      blurb: meta.metrics.find((m) => m.key === sel.metric)!.blurb,
+      blurb: metric.blurb,
       asOf: new Date(meta.exportDate).toLocaleDateString(undefined, { dateStyle: "medium" }),
       rows,
-      best: regionBests(file.rows, [sel.metric]).get(sel.metric),
+      best: metric.records === false ? undefined : regionBests(file.rows, [sel.metric]).get(sel.metric),
       tag: recordTag(sel.region),
       field: sel.region === meta.field?.key,
       fileName: `${sel.event}-${sel.region}-${sel.metric}.png`,
