@@ -20,7 +20,7 @@ Grouped as in the Columns drawer:
 | Sustained average | Last 100 attempts (50 for 6x6, 7x7, FMC, 4BLD, 5BLD, MBLD): plain mean of the successful solves, nothing trimmed; DNFs are left out and shown as a count (accuracy for FMC and blindfolded). DNS never counts |
 | Trimmed sustained average | The same attempts, averaged WCA-style: best and worst 5% dropped, DNFs count as worst, too many DNFs makes it a DNF. Not offered for FMC and blindfolded |
 | Last 10 rounds | Mean of the last 10 round results; DNF rounds and missed cutoffs use a slot but aren't averaged, and then the count is shown |
-| 2026 improvement | How much the PR dropped since January 1, as a percentage of the PR going into the year (PR average; PR single for blindfolded). Only the current world top 200 by that PR are ranked. The year follows the export date |
+| 2026 improvement | How much the PR dropped since January 1, as a percentage of the PR going into the year (PR average; PR single for blindfolded). Multi-Blind shows points gained on the PR single instead of a percentage. Only the current world top 200 by that PR are ranked. The year follows the export date |
 | PR single / average | All-time bests, as on the official rankings (for reference). Hover any PR-style value for the competition and how long ago it was |
 
 "Round result" is the round average, except for blindfolded events, where it's

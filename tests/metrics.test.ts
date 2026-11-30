@@ -319,4 +319,15 @@ describe("year-to-date improvement", () => {
     expect(m.qualifier!.metric(BLD)).toBe("prSingle");
     expect(m.qualifier!.metric(E333)).toBe("prAverage");
   });
+  it("is points gained on the single for multi-blind", () => {
+    // 41/43 59:46 is 39 points; 10/12 (old style) is 8 points.
+    const rounds = [
+      round(start - 50, [1891203600, 0, 0], { format: "1", best: 1891203600 }),
+      round(start + 5, [600358602, 0, 0], { format: "1", best: 600358602 }),
+    ];
+    const v = m.compute(rounds, MBLD, ctx)!;
+    expect(v.display).toBe("+31 pts");
+    expect(v.sort).toBe(-31);
+    expect(m.qualifier!.metric(MBLD)).toBe("prSingle");
+  });
 });

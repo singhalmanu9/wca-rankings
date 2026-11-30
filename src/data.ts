@@ -171,7 +171,7 @@ export interface Movement {
 
 /** Seconds (or moves / points) from a display value; null for multi-blind and others. */
 function displayNumber(d: string): number | null {
-  const pts = /^(-?[\d.]+) pts$/.exec(d);
+  const pts = /^([+-]?[\d.]+) pts$/.exec(d);
   if (pts) return Number(pts[1]);
   const t = /^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(d);
   if (!t) return null;

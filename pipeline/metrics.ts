@@ -382,15 +382,15 @@ export const METRICS: Metric[] = [
     key: "yearImprovement",
     label: "{year} improvement",
     category: "improvement",
-    blurb: "How much faster the PR got this year, as a percentage",
+    blurb: "How much the PR improved this year, as a percentage (points for Multi-Blind)",
     description:
       "How much the PR dropped since January 1, as a percentage of the PR going into the year. " +
-      "Uses the PR average (the PR single for blindfolded events). " +
+      "Uses the PR average (the PR single for blindfolded events). For Multi-Blind it is the points gained on the PR single instead of a percentage. " +
       "Only the current world top 200 by that PR are ranked, and only people who already had a PR before this year and have beaten it. " +
       "The note shows the PR going into the year and the PR now; hover the value for where the new PR was set.",
     records: false,
     qualifier: { metric: (ev) => (improvementBasis(ev) === "single" ? "prSingle" : "prAverage"), top: IMPROVEMENT_TOP },
-    applies: (ev) => ev.format !== "multi",
+    applies: () => true,
     compute(rounds, ev, ctx) {
       const single = improvementBasis(ev) === "single";
       const pick = single ? (r: Round) => r.best : (r: Round) => r.average;
@@ -405,13 +405,20 @@ export const METRICS: Metric[] = [
       if (!before) return null;
       const now = bestRound(rounds, ctx.yearStartDay, pick);
       if (!now || pick(now) >= pick(before)) return null;
+      const note = `${format(pick(before))} → ${format(pick(now))}`;
+      const at = { comp: now.comp, day: now.day };
+      if (ev.format === "multi") {
+        // Points, not a percentage: a better time at the same points still counts, as +0.
+        const gained = natural(pick(now)) - natural(pick(before));
+        return { sort: -gained, display: `+${gained} pts`, note, at };
+      }
       const from = natural(pick(before));
       const pct = ((from - natural(pick(now))) / from) * 100;
       return {
         sort: -pct,
         display: `${pct.toFixed(1)}%`,
-        note: `${format(pick(before))} → ${format(pick(now))}`,
-        at: { comp: now.comp, day: now.day },
+        note,
+        at,
       };
     },
   },
