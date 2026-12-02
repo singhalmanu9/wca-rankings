@@ -155,7 +155,7 @@ export const PAGES = [
   { key: "graphs", label: "Graphs", ready: false },
   { key: "stats", label: "Stat explanations", ready: false },
   { key: "oceanic", label: "Oceanic Championship", ready: false },
-  { key: "ai", label: "AI usage", ready: false },
+  { key: "ai", label: "AI usage", ready: true },
 ] as const;
 export type PageKey = (typeof PAGES)[number]["key"];
 

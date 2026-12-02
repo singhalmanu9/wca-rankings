@@ -63,7 +63,17 @@ export function App() {
     return () => removeEventListener("hashchange", onHash);
   }, [meta]);
 
-  const shell = { page, setPage };
+  const goTo = (p: PageKey) => {
+    setPage(p);
+    scrollTo(0, 0);
+  };
+  const shell = { page, setPage: goTo };
+  if (page === "ai")
+    return (
+      <Shell meta={meta ?? undefined} {...shell}>
+        <AiPage onBack={() => goTo("rankings")} />
+      </Shell>
+    );
   if (error) return <Shell {...shell}><p class="error">Couldn't load rankings: {error}</p></Shell>;
   if (!meta || !sel) return <Shell {...shell}><p class="muted">Loading…</p></Shell>;
 
@@ -105,6 +115,17 @@ export function App() {
   );
 }
 
+/** The AI usage page, fetched the first time it's opened. */
+function AiPage({ onBack }: { onBack: () => void }) {
+  const [mod, setMod] = useState<typeof import("./ai-usage") | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    import("./ai-usage").then(setMod, () => setFailed(true));
+  }, []);
+  if (failed) return <p class="error">Couldn't load this page. Try reloading.</p>;
+  return mod ? <mod.AiUsage onBack={onBack} /> : <p class="muted">Loading…</p>;
+}
+
 function Shell({
   meta,
   page,
@@ -120,17 +141,25 @@ function Shell({
   const exportDate = meta ? new Date(meta.exportDate).toLocaleDateString(undefined, { dateStyle: "long" }) : null;
   return (
     <div class="page">
-      <header>
+      <header class={page === "rankings" ? undefined : "site-head"}>
         <div class="title-row">
           <button type="button" class="menu-btn" aria-label="Pages" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
             <MenuIcon />
           </button>
-          <h1>Recency Weighted Rankings</h1>
+          {page === "rankings" ? (
+            <h1>Recency Weighted Rankings</h1>
+          ) : (
+            <button type="button" class="site-title" onClick={() => setPage("rankings")}>
+              Recency Weighted Rankings
+            </button>
+          )}
         </div>
-        <p class="muted">
-          WCA rankings that care about what you've done lately, not just your all-time PR. Pick an event, a region and a
-          ranking system; click any column to sort by it, and use Columns to choose which stats to show.
-        </p>
+        {page === "rankings" && (
+          <p class="muted">
+            WCA rankings that care about what you've done lately, not just your all-time PR. Pick an event, a region and
+            a ranking system; click any column to sort by it, and use Columns to choose which stats to show.
+          </p>
+        )}
       </header>
       {menuOpen && <PageMenu page={page} setPage={setPage} onClose={() => setMenuOpen(false)} />}
       <main>{children}</main>
