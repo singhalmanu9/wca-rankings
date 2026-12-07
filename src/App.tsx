@@ -33,7 +33,11 @@ export function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
-  const [page, setPage] = useState<PageKey>("rankings");
+  // ?oc=<competition> opens the championship dashboard directly.
+  const [page, setPage] = useState<PageKey>(() => {
+    const oc = new URLSearchParams(location.search).get("oc");
+    return oc === null ? "rankings" : oc === SPAIN ? "spain" : "oceanic";
+  });
   const [picked, setPickedState] = useState<string[]>(loadColumns);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const setPicked = (keys: string[]) => {
@@ -72,6 +76,12 @@ export function App() {
     return (
       <Shell meta={meta ?? undefined} {...shell}>
         <AiPage onBack={() => goTo("rankings")} />
+      </Shell>
+    );
+  if (page === "oceanic" || page === "spain")
+    return (
+      <Shell meta={meta ?? undefined} {...shell}>
+        <OceanicPage key={page} comp={page === "spain" ? SPAIN : new URLSearchParams(location.search).get("oc") === SPAIN ? "OC2026" : undefined} />
       </Shell>
     );
   if (error) return <Shell {...shell}><p class="error">Couldn't load rankings: {error}</p></Shell>;
@@ -124,6 +134,20 @@ function AiPage({ onBack }: { onBack: () => void }) {
   }, []);
   if (failed) return <p class="error">Couldn't load this page. Try reloading.</p>;
   return mod ? <mod.AiUsage onBack={onBack} /> : <p class="muted">Loading…</p>;
+}
+
+/** The dashboard's live test run, kept in the page menu. */
+const SPAIN = "SpanishChampionship2026";
+
+/** The championship dashboard, fetched the first time it's opened. */
+function OceanicPage({ comp }: { comp?: string }) {
+  const [mod, setMod] = useState<typeof import("./oc/Dashboard") | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    import("./oc/Dashboard").then(setMod, () => setFailed(true));
+  }, []);
+  if (failed) return <p class="error">Couldn't load this page. Try reloading.</p>;
+  return mod ? <mod.Dashboard comp={comp} /> : <p class="muted">Loading…</p>;
 }
 
 function Shell({

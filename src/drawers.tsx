@@ -154,7 +154,9 @@ export const PAGES = [
   { key: "rankings", label: "Rankings", ready: true },
   { key: "graphs", label: "Graphs", ready: false },
   { key: "stats", label: "Stat explanations", ready: false },
-  { key: "oceanic", label: "Oceanic Championship", ready: false },
+  { key: "oceanic", label: "Oceanic Championship", ready: true },
+  // The live test run of the championship dashboard, kept up for feedback.
+  { key: "spain", label: "Spanish Championship 2026", ready: true },
   { key: "gods", label: "Era of the Two Gods", ready: false },
   { key: "pressure", label: "Diamonds Under Pressure", ready: false },
   { key: "ai", label: "AI usage", ready: true },
