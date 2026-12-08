@@ -1,0 +1,22 @@
+# Watches championship finals on WCA Live and records the order attempts come
+# in, for the dashboard's win-chance line. See worker/README.md.
+name = "oc-order"
+main = "src/index.ts"
+compatibility_date = "2026-07-01"
+workers_dev = true
+
+[triggers]
+crons = ["* * * * *"]
+
+[[durable_objects.bindings]]
+name = "WATCHER"
+class_name = "Watcher"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Watcher"]
+
+[vars]
+# Where the list of competitions with a dashboard is published.
+SITE = "https://singhalmanu9.github.io/wca-rankings/"
+LIVE_API = "https://live.worldcubeassociation.org/api"

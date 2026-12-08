@@ -23,7 +23,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Once a championship dashboard's competition is over, freeze the attempt
+  # order the Worker recorded into public/oc-data/<comp>/order.json (one
+  # commit per competition), and rebuild so the site serves it.
+  archive:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      archived: ${{ steps.archive.outputs.archived }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: archive
+        run: |
+          set -euo pipefail
+          comps=$(node pipeline/oc-archive.mjs)
+          if [ -n "$comps" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add public/oc-data/*/order.json
+            git commit -m "Archive the attempt order for $comps"
+            git push
+            echo "archived=true" >> "$GITHUB_OUTPUT"
+          fi
+
   check:
+    needs: archive
     runs-on: ubuntu-latest
     permissions:
       contents: write # only for the keepalive commit below
@@ -31,10 +56,13 @@ jobs:
       build: ${{ steps.compare.outputs.build }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - id: compare
         name: Is there a newer WCA export, or new Worlds registrations, than the live site has?
         env:
           EVENT: ${{ github.event_name }}
+          ARCHIVED: ${{ needs.archive.outputs.archived }}
           SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
         run: |
           set -euo pipefail
@@ -47,7 +75,7 @@ jobs:
           echo "latest export: $latest"
           echo "live site:     ${live:-none}"
           echo "registrations: ${field:-none} (live: ${live_field:-none})"
-          if [ "$EVENT" != "schedule" ] || [ -z "$live" ] || [ "$(date -d "$latest" +%s)" -gt "$(date -d "$live" +%s)" ]             || { [ -n "$field" ] && [ "$field" != "$live_field" ]; }; then
+          if [ "$EVENT" != "schedule" ] || [ "$ARCHIVED" = "true" ] || [ -z "$live" ] || [ "$(date -d "$latest" +%s)" -gt "$(date -d "$live" +%s)" ]             || { [ -n "$field" ] && [ "$field" != "$live_field" ]; }; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "Live site already has this export and registration list; skipping."
@@ -77,6 +105,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main # includes an archive commit made earlier in this run
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -101,6 +131,7 @@ jobs:
         run: node pipeline/fetch-field.mjs || echo "Registrations unavailable"
 
       - run: npm run data
+      - run: node pipeline/oc-manifest.mjs
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/

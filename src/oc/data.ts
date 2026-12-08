@@ -273,11 +273,16 @@ export function buildEventModel(snap: Snapshot, ev: EventFile, liveRounds: LiveR
  * Simulation inputs for these finalists, with attempts truncated to `upTo`
  * (a number for everyone, or per competitor, missing = none; all if omitted).
  */
-export function modelInputs(fs: Finalist[], upTo?: number | Map<number, number>, whatIf?: Map<number, (number | null)[]>): ModelInput[] {
+/**
+ * Model inputs with each finalist's entered attempts fixed. `upTo` limits
+ * them: a count for everyone, a count per finalist, or the values themselves
+ * per finalist (attempts as they stood at some point in the final).
+ */
+export function modelInputs(fs: Finalist[], upTo?: number | Map<number, number | number[]>, whatIf?: Map<number, (number | null)[]>): ModelInput[] {
   return fs.map((f) => {
     const entered = f.attempts.filter((v) => v !== 0);
     const cap = upTo instanceof Map ? upTo.get(f.rid) ?? 0 : upTo;
-    const fixed: (number | null)[] = cap === undefined ? [...entered] : entered.slice(0, cap);
+    const fixed: (number | null)[] = Array.isArray(cap) ? cap.filter((v) => v !== undefined && v !== 0) : cap === undefined ? [...entered] : entered.slice(0, cap);
     const wi = whatIf?.get(f.rid);
     if (wi) wi.forEach((v, i) => v !== null && v !== undefined && fixed[i] === undefined && (fixed[i] = v));
     for (let i = 0; i < fixed.length; i++) if (fixed[i] === undefined) fixed[i] = null;

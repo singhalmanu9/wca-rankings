@@ -49,7 +49,8 @@ export function LineChart({
   xMax: number;
   ticks: LineTick[];
   /** A finalist's own attempts, drawn on their line. */
-  dots: { rid: number; x: number; title: string }[];
+  /** `keep`: draw it even on the line's last point (a correction). */
+  dots: { rid: number; x: number; title: string; keep?: boolean }[];
   names: Map<number, string>;
   colorOf: Map<number, string>;
   whatIf?: LinePoint | null;
@@ -113,7 +114,7 @@ export function LineChart({
       {dots.map((d) => {
         const p = at.get(d.x);
         const col = colorOf.get(d.rid);
-        if (!p || !col || p === last) return null;
+        if (!p || !col || (p === last && !d.keep)) return null;
         return (
           <circle key={`${d.rid}:${d.x}`} cx={x(d.x)} cy={y(p.win.get(d.rid) ?? 0)} r="3" fill={col} stroke="var(--bg)" stroke-width="1.5">
             <title>{d.title}</title>

@@ -5,6 +5,8 @@ import { Fragment } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Flag } from "../flags";
 import { BarChart, LineChart, SERIES, useWidth, type LinePoint } from "./charts";
+import { timeline, valuesAt, type Step } from "./order";
+import { useOrderFeed } from "./order-feed";
 import { buildEventModel, loadEvent, loadNotes, loadSnapshot, modelInputs, pickFacts, psychSheet, type EventFile, type EventModel, type Finalist, type Notes, type Snapshot } from "./data";
 import { clock, EVENT_NAMES, fmtResult, fmtTime, initials, ordinal, parseTime, pct, plainName, roundName, shortName } from "./format";
 import { findLiveId, LiveStore, LOG_ONLY, type LiveRound, type LiveState, type LogEntry } from "./live";
@@ -610,22 +612,30 @@ function OddsTab({ model, ctl, snap }: { model: EventModel; ctl: SimCtl; snap: S
   }, [cleaned]);
 
   const entered = field.map((f) => f.attempts.filter((v) => v !== 0).length);
+  const byRid = new Map(field.map((f) => [f.rid, f]));
   // x = attempts entered so far by finalists who can win, in the order they
   // came in; one point after each.
   const rows: OrderRow[] = model.real
     ? eligible.map((f) => ({ rid: f.rid, attempts: f.attempts, enteredAt: f.live?.enteredAt ? Date.parse(f.live.enteredAt) : null, seed: f.seed }))
     : [];
-  const order = useAttemptOrder(`oc-order:${snap.competition}:${model.event}`, rows, attemptGap(eligible.map((f) => f.prs)));
-  const N = order.length;
+  // The page's own estimate (what it saw while open, else rebuilt from WCA
+  // Live's save times), used where the recorded order has nothing.
+  const guess = useAttemptOrder(`oc-order:${snap.competition}:${model.event}`, rows, attemptGap(eligible.map((f) => f.prs)));
+  const feed = useOrderFeed(snap.competition, model.finalRound?.finished ? model.finalRound.id : null);
+  const log = (model.finalRound && feed?.rounds[model.finalRound.id]) || null;
+  const recorded = !!log && log.events.length > 0;
+  const steps: Step[] = model.real ? timeline(new Map(rows.map((r) => [r.rid, r.attempts])), log, guess) : [];
+  const N = steps.length;
   const seed = seedOf(`${model.event}:odds`);
-  const prefix: Map<number, number>[] = [];
-  {
-    const c = new Map(eligible.map((f) => [f.rid, 0]));
-    prefix.push(new Map(c));
-    for (const [rid] of order) prefix.push(new Map(c.set(rid, (c.get(rid) ?? 0) + 1)));
-  }
+  // Each finalist's attempts as they stood after each step (later corrections not yet applied).
+  const vals = valuesAt(eligible.map((f) => f.rid), steps);
+  const stepText = (st: Step) => {
+    const who = shortName(byRid.get(st.rid)!.name);
+    return st.from === undefined ? `${who} · attempt ${st.k}: ${fmtTime(st.v)}` : `${who} · attempt ${st.k} corrected: ${fmtTime(st.from)} → ${fmtTime(st.v)}`;
+  };
   const xMax = Math.max(N, rows.length ? rows.reduce((t, r) => t + (isDone(r.attempts, fmt) ? r.attempts.filter((v) => v !== 0).length : n), 0) : eligible.length * n, 1);
-  const marks = roundMarks(rows, order, fmt);
+  // Corrections don't count towards "everyone has done attempt k".
+  const marks = roundMarks(rows, steps.map((st): AttemptRef => (st.from === undefined ? [st.rid, st.k] : [-1, 0])), fmt);
   // x axis in % through the final: attempts entered over all the attempts the
   // final will have. (Per-attempt marks bunched up when groups were entered late.)
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((p) => ({ x: p * xMax, label: `${p * 100}%`, reached: true }));
@@ -635,7 +645,7 @@ function OddsTab({ model, ctl, snap }: { model: EventModel; ctl: SimCtl; snap: S
   const nowJobs: Record<string, Parameters<typeof runSim>> = { now: [modelInputs(field), fmt, SIMS, seed] };
   if (wiActive) nowJobs.wi = [modelInputs(field, undefined, cleaned), fmt, SIMS, seed];
   const histJobs: Record<string, Parameters<typeof runSim>> = {};
-  for (let i = 0; i < N; i++) histJobs[`h${i}`] = [modelInputs(field, prefix[i]), fmt, HIST_SIMS, seed];
+  for (let i = 0; i < N; i++) histJobs[`h${i}`] = [modelInputs(field, vals[i]), fmt, HIST_SIMS, seed];
   // The bars' job first: the worker runs jobs in order.
   const nowSims = useSims(nowJobs, ctl);
   const hist = useSims(N ? histJobs : null, ctl);
@@ -660,12 +670,7 @@ function OddsTab({ model, ctl, snap }: { model: EventModel; ctl: SimCtl; snap: S
   const colorOf = new Map([...slots].map(([rid, i]) => [rid, SERIES[i]!]));
   const legend = [...slots].sort((a, b) => a[1] - b[1]).map(([rid]) => rid);
   const names = new Map(eligible.map((f) => [f.rid, f.name]));
-  const byRid = new Map(field.map((f) => [f.rid, f]));
-  const dots = order.flatMap(([rid, k], i) => {
-    if (!colorOf.has(rid)) return [];
-    const f = byRid.get(rid)!;
-    return [{ rid, x: i + 1, title: `${shortName(f.name)} · attempt ${k}: ${fmtTime(f.attempts.filter((v) => v !== 0)[k - 1])}` }];
-  });
+  const dots = steps.flatMap((st, i) => (colorOf.has(st.rid) ? [{ rid: st.rid, x: i + 1, title: stepText(st), keep: st.from !== undefined }] : []));
   // Replay slider once the final is over: the line, dots and bars as of attempt `at`.
   const finished = !!model.finalRound?.finished && N > 0;
   const at = finished && scrub !== null ? Math.min(scrub, N) : N;
@@ -675,16 +680,14 @@ function OddsTab({ model, ctl, snap }: { model: EventModel; ctl: SimCtl; snap: S
   const stops = [...new Set([0, ...marks.map((m) => m.x), N])].sort((a, b) => a - b);
   const atLabel = (() => {
     if (at === 0) return "Before the final";
-    if (at === N) return `End of the final · all ${N} attempts`;
-    const [rid, k] = order[at - 1]!;
-    const f = byRid.get(rid)!;
+    if (at === N) return `End of the final${steps[N - 1]?.from !== undefined ? ` · last change: ${stepText(steps[N - 1]!)}` : ` · all ${N} attempts`}`;
     const mark = marks.find((m) => m.x === at);
-    return `After ${at} of ${N} · ${shortName(f.name)} attempt ${k}: ${fmtTime(f.attempts.filter((v) => v !== 0)[k - 1])}${mark ? ` · everyone has done attempt ${mark.k}` : ""}`;
+    return `After ${at} of ${N} · ${stepText(steps[at - 1]!)}${mark ? ` · everyone has done attempt ${mark.k}` : ""}`;
   })();
   const bars = (scrubbing ? [...ranked].sort((x, y) => (atWin.get(y) ?? 0) - (atWin.get(x) ?? 0)) : ranked)
     .filter((rid) => (atWin.get(rid) ?? 0) > 0.01 || (wiActive && (after.get(rid) ?? 0) > 0.01))
     .map((rid) => ({ rid, now: atWin.get(rid) ?? 0, after: wiActive ? after.get(rid) ?? 0 : undefined }));
-  const attemptsDone = scrubbing ? new Map(prefix[at]!) : new Map(field.map((f, i) => [f.rid, entered[i]!]));
+  const attemptsDone = scrubbing ? new Map([...vals[at]!].map(([rid, v]) => [rid, v.filter((x) => x !== undefined && x !== 0).length])) : new Map(field.map((f, i) => [f.rid, entered[i]!]));
   const roundState = model.finalRound
     ? `Final · ${field.filter((f) => isDone(f.attempts, fmt)).length} of ${field.length} done`
     : model.real
@@ -703,6 +706,7 @@ function OddsTab({ model, ctl, snap }: { model: EventModel; ctl: SimCtl; snap: S
           <h3>Win chance through the final</h3>
           <p class="hint">
             One line per finalist who can win · x = how far through the final, by attempts entered · dot = that finalist's own attempt{wiActive ? " · dashed = what if" : ""}
+            {N > 0 && !recorded ? " · attempt order estimated" : ""}
           </p>
           <LineChart points={shown} xMax={xMax} ticks={ticks} dots={scrubbing ? dots.filter((d) => d.x <= at) : dots} names={names} colorOf={colorOf} whatIf={wiActive && wi ? { x: Math.min(xMax, N + wiN), win: after, moving: true } : null} />
           <div class="legend-row">
