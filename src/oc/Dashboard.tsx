@@ -1,7 +1,7 @@
 // The championship dashboard: finals projections, live odds, profiles,
 // history, live projections and the live feed, for one competition.
 
-import { Fragment } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Flag } from "../flags";
 import { BarChart, LineChart, SERIES, useWidth, type LinePoint } from "./charts";
@@ -34,11 +34,21 @@ const LIVE_ID = params.get("liveid");
 
 // ---- Small shared pieces --------------------------------------------------
 
-function Name({ name, iso2, short, intl }: { name: string; iso2: string; short?: boolean; intl?: boolean }) {
+/** A person's name, opening their WCA profile in a new tab when they have a WCA ID. */
+function PLink({ id, children }: { id?: string | null; children: ComponentChildren }) {
+  if (!id) return <>{children}</>;
+  return (
+    <a class="plink" href={`https://www.worldcubeassociation.org/persons/${id}`} target="_blank" rel="noopener">
+      {children}
+    </a>
+  );
+}
+
+function Name({ name, iso2, short, intl, id }: { name: string; iso2: string; short?: boolean; intl?: boolean; id?: string | null }) {
   return (
     <span class="name">
       <Flag iso2={iso2} name={iso2} />
-      {short ? <span class="sc">{shortName(name)}</span> : plainName(name)}
+      <PLink id={id}>{short ? <span class="sc">{shortName(name)}</span> : plainName(name)}</PLink>
       {intl && <span class="intl">Intl</span>}
     </span>
   );
@@ -126,6 +136,7 @@ export function Dashboard({ comp }: { comp?: string } = {}) {
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Notes>({});
   const [live, setLive] = useState<LiveState | null>(null);
+  const [liveId, setLiveId] = useState<string | null>(null);
   const store = useRef<LiveStore | null>(null);
   const [tab, setTab] = useState<Tab>("proj");
   // The Live feed tab only exists while the feed column is hidden; leave it if the window gets wide.
@@ -156,6 +167,7 @@ export function Dashboard({ comp }: { comp?: string } = {}) {
         setEvent(s.config.events[0] ?? "333");
         loadNotes(COMP).then(setNotes);
         const connect = (liveId: string) => {
+          setLiveId(liveId);
           const st = new LiveStore(liveId, { api: LIVE_API, pollSeconds: POLL });
           store.current = st;
           st.subscribe(setLive);
@@ -206,7 +218,11 @@ export function Dashboard({ comp }: { comp?: string } = {}) {
     <div class={`oc tab-${tab}`}>
       <div class="dash-head">
         <div>
-          <h1>{snap.name}</h1>
+          <h1>
+            <a class="plink" href={`https://www.worldcubeassociation.org/competitions/${snap.competition}`} target="_blank" rel="noopener">
+              {snap.name}
+            </a>
+          </h1>
           <p>
             Registered competitors only · {snap.people.length} competitors · list fixed{" "}
             {new Date(Math.min(Date.parse(snap.builtAt), Date.parse(snap.day0Iso + "T12:00:00Z"))).toLocaleDateString(undefined, { dateStyle: "medium" })}
@@ -271,7 +287,7 @@ export function Dashboard({ comp }: { comp?: string } = {}) {
           </div>
         </section>
         <aside class="feed">
-          <Feed snap={snap} live={live} />
+          <Feed snap={snap} live={live} liveId={liveId} />
         </aside>
       </div>
       <p class="foot sim-foot">
@@ -501,7 +517,7 @@ function ProjTab({
               <th>Competitor</th>
               <th class="r">Win %</th>
               <th class="r wrap">Incoming seed</th>
-              <th class="wrap">Expected {word} range</th>
+              <th class="r wrap">Expected {word} range</th>
               {showPr && <th class="r wrap">PR chance</th>}
               <th class="r">PR</th>
             </tr>
@@ -515,11 +531,11 @@ function ProjTab({
                   <tr key={f.rid} class="dim">
                     <td class="num">{n + 1}</td>
                     <td>
-                      <Name name={f.name} iso2={f.country} intl={intl} />
+                      <Name name={f.name} iso2={f.country} intl={intl} id={f.wcaId} />
                     </td>
                     <td class="r muted">{intl ? "not simulated" : "no solves"}</td>
                     <td class="num r">#{f.seed}</td>
-                    <td class="muted">—</td>
+                    <td class="r muted">—</td>
                     {showPr && <td class="r muted">—</td>}
                     <td class="num r">{fmtR(f.pr)}</td>
                   </tr>
@@ -532,7 +548,7 @@ function ProjTab({
                 <tr key={f.rid}>
                   <td class="num">{n + 1}</td>
                   <td>
-                    <Name name={f.name} iso2={f.country} />
+                    <Name name={f.name} iso2={f.country} id={f.wcaId} />
                     {f.few && (
                       <span class="few" title={`Only ${f.nSolves} solves in the model`}>
                         few solves
@@ -548,7 +564,7 @@ function ProjTab({
                     </span>
                   </td>
                   <td class="num r">#{f.seed}</td>
-                  <td>
+                  <td class="r">
                     <span class="rngcell">
                       {q10 < DNF_V && q90 < DNF_V && (
                         <span class="rng">
@@ -987,8 +1003,41 @@ function WhatIf({
 
 const TIER: Record<string, string> ={ world: "World", continent: "Continental", national: "National" };
 
+/** Facts a commentator has ticked off as mentioned, kept in this browser only. */
+function useMentioned(comp: string) {
+  const key = `oc-mentioned:${comp}`;
+  const read = () => {
+    try {
+      return new Set<string>(JSON.parse(localStorage.getItem(key) ?? "[]"));
+    } catch {
+      return new Set<string>();
+    }
+  };
+  const [done, setDone] = useState(read);
+  useEffect(() => {
+    setDone(read());
+    // Another tab ticked something.
+    const onStorage = (e: StorageEvent) => e.key === key && setDone(read());
+    addEventListener("storage", onStorage);
+    return () => removeEventListener("storage", onStorage);
+  }, [key]);
+  const toggle = (id: string, on: boolean) => {
+    const next = new Set(read());
+    if (on) next.add(id);
+    else next.delete(id);
+    setDone(next);
+    try {
+      localStorage.setItem(key, JSON.stringify([...next]));
+    } catch {
+      // Storage off: ticks last until the page closes.
+    }
+  };
+  return [done, toggle] as const;
+}
+
 function ProfTab({ model, finalists, ctl, notes, snap }: { model: EventModel; finalists: Finalist[]; ctl: SimCtl; notes: Notes; snap: Snapshot }) {
   const [picks, setPicks] = useState<(number | null)[]>([null, null, null]);
+  const [mentioned, setMentioned] = useMentioned(snap.competition);
   const { results } = useSims({ proj: [modelInputs(finalists, 0), model.format, SIMS, seedOf(`${model.event}:proj:${!!model.real}`)] }, ctl);
   const r = results.proj;
   const bySeed = [...finalists].sort((a, b) => a.seed - b.seed);
@@ -1028,7 +1077,9 @@ function ProfTab({ model, finalists, ctl, notes, snap }: { model: EventModel; fi
                 <span class="seedtag">Seed #{f.seed}</span>
               </div>
               <div class="pbody">
-                <h3>{plainName(f.name)}</h3>
+                <h3>
+                  <PLink id={f.wcaId}>{plainName(f.name)}</PLink>
+                </h3>
                 <div class="tier">
                   {f.stars ? `${f.stars.n}× ${TIER[f.stars.tier]} ${eventLabel(model.event)} champion` : `No ${eventLabel(model.event)} titles yet`}
                   {!f.eligible && " · can't win here"}
@@ -1058,9 +1109,18 @@ function ProfTab({ model, finalists, ctl, notes, snap }: { model: EventModel; fi
                 </div>
                 {points.length > 0 && (
                   <ul class="points">
-                    {points.map((t, k) => (
-                      <li key={k}>{t}</li>
-                    ))}
+                    {points.map((t) => {
+                      const id = `${f.wcaId ?? plainName(f.name)}|${t}`;
+                      const on = mentioned.has(id);
+                      return (
+                        <li key={t} class={on ? "said" : ""}>
+                          <label>
+                            <input type="checkbox" checked={on} onChange={(e) => setMentioned(id, (e.target as HTMLInputElement).checked)} />
+                            <span>{t}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -1071,7 +1131,7 @@ function ProfTab({ model, finalists, ctl, notes, snap }: { model: EventModel; fi
       <p class="foot">
         Stars sit above the flag like on a World Cup jersey: one per {eventLabel(model.event)} title at the highest level they've won (Worlds, then their
         continental championship, then their nationals). Cards start with the top 3 seeds of the {model.real ? "real finalists" : "chalk final"}. Notes come from
-        the commentators' sheet. Data as of {new Date(snap.builtAt).toLocaleDateString()}.
+        the commentators' sheet; tick one once it's been said (remembered in this browser). Data as of {new Date(snap.builtAt).toLocaleDateString()}.
       </p>
     </>
   );
@@ -1081,11 +1141,25 @@ function ProfTab({ model, finalists, ctl, notes, snap }: { model: EventModel; fi
 
 const kindWordOf = (event: string) => (event === "333bf" ? "single" : event === "666" || event === "777" ? "mean" : "average");
 
-function Mini({ title, name, country, photo, line }: { title: string; name: string; country: string; photo: string | null | undefined; line: string }) {
+function Mini({
+  title,
+  name,
+  initialsOf,
+  country,
+  photo,
+  line,
+}: {
+  title: string;
+  name: ComponentChildren;
+  initialsOf: string;
+  country: string;
+  photo: string | null | undefined;
+  line: string;
+}) {
   return (
     <div class="mini">
       <div class="photo">
-        {photo ? <img src={photo} alt="" loading="lazy" /> : <span class="initials">{initials(name)}</span>}
+        {photo ? <img src={photo} alt="" loading="lazy" /> : <span class="initials">{initials(initialsOf)}</span>}
         <div class="badge">
           <Flag iso2={country} name={country} />
         </div>
@@ -1116,7 +1190,8 @@ function HistoryTab({ snap, event }: { snap: Snapshot; event: string }) {
             <Mini
               key={c.type}
               title={`Defending ${c.label} champion`}
-              name={plainName(w.name)}
+              name={<PLink id={w.id}>{plainName(w.name)}</PLink>}
+              initialsOf={w.name}
               country={w.country}
               photo={c.photo}
               line={`${w.year} · ${fmtTime(w.result)} ${w.kind === "single" ? "single" : kindWord}`}
@@ -1156,7 +1231,9 @@ function HistoryTab({ snap, event }: { snap: Snapshot; event: string }) {
                     if (narrow)
                       return w ? (
                         <td key={c.type}>
-                          <span class="sc">{shortName(w.name)}</span>
+                          <PLink id={w.id}>
+                            <span class="sc">{shortName(w.name)}</span>
+                          </PLink>
                           <div class="mres">{fmtTime(w.result)}</div>
                         </td>
                       ) : (
@@ -1167,7 +1244,7 @@ function HistoryTab({ snap, event }: { snap: Snapshot; event: string }) {
                     return w ? (
                       <>
                         <td key={c.type}>
-                          <Name name={w.name} iso2={w.country} />
+                          <Name name={w.name} iso2={w.country} id={w.id} />
                           {defending && <span class="deftag">Defending</span>}
                         </td>
                         <td class="res r">{fmtTime(w.result)}</td>
@@ -1235,7 +1312,13 @@ function RecordsTab({ snap, event, live, finalists, real }: { snap: Snapshot; ev
     ...rows.filter((r) => r !== featured && r.type === "continent").sort((a, b) => a.name.localeCompare(b.name)),
     ...rows.filter((r) => r !== featured && r.type === "country").sort((a, b) => a.name.localeCompare(b.name)),
   ];
-  const names = (c: { holders: { name: string }[] }) => c.holders.map((h) => plainName(h.name)).join(", ");
+  const names = (c: { holders: { id: string; name: string }[] }) =>
+    c.holders.map((h, i) => (
+      <Fragment key={h.id || h.name}>
+        {i > 0 && ", "}
+        <PLink id={h.id}>{plainName(h.name)}</PLink>
+      </Fragment>
+    ));
   const card = (kind: "single" | "average") => {
     const c = featured?.[kind];
     if (!featured || !c) return null;
@@ -1245,6 +1328,7 @@ function RecordsTab({ snap, event, live, finalists, real }: { snap: Snapshot; ev
         key={kind}
         title={`${featured.name} record · ${kind === "single" ? "single" : kindWord}`}
         name={names(c)}
+        initialsOf={h.name}
         country={h.country}
         photo={h.photo}
         line={`${fmtTime(c.value)}${setHere.has(`${featured.key}|${kind}`) ? " · set here" : ""}`}
@@ -1261,7 +1345,7 @@ function RecordsTab({ snap, event, live, finalists, real }: { snap: Snapshot; ev
         {c.holders.map((h) => (
           <div key={h.id} class="holder">
             {r.type === "continent" && <Flag iso2={h.country} name={h.country} />}
-            {plainName(h.name)}
+            <PLink id={h.id}>{plainName(h.name)}</PLink>
           </div>
         ))}
       </td>
@@ -1311,7 +1395,7 @@ function RecordsTab({ snap, event, live, finalists, real }: { snap: Snapshot; ev
 // ---- Live projections -------------------------------------------------------
 
 interface Standing {
-  f: { rid: number; name: string; country: string; eligible: boolean };
+  f: { rid: number; name: string; country: string; eligible: boolean; wcaId: string | null };
   seed: number;
   attempts: number[];
   proj: number | null;
@@ -1333,7 +1417,7 @@ const needTimes = (r: Standing) => (r.bySingle ? "once" : `× ${r.n - r.attempts
 function standingsOf(round: LiveRound, seedOf: (rid: number) => number, eligible: (iso2: string) => boolean): Standing[] {
   const fmt = round.format;
   const rows = round.results.map((x) => ({
-    f: { rid: x.rid, name: x.name, country: x.iso2, eligible: eligible(x.iso2) },
+    f: { rid: x.rid, name: x.name, country: x.iso2, eligible: eligible(x.iso2), wcaId: x.wcaId },
     seed: seedOf(x.rid),
     attempts: x.attempts.filter((v) => v !== 0),
     proj: projected(x.attempts, fmt),
@@ -1409,7 +1493,7 @@ function LiveTab({ model }: { model: EventModel }) {
                     <Arrow pos={i + 1} seed={r.seed} />
                   </td>
                   <td>
-                    <Name name={r.f.name} iso2={r.f.country} short intl={!r.f.eligible} />
+                    <Name name={r.f.name} iso2={r.f.country} short intl={!r.f.eligible} id={r.f.wcaId} />
                   </td>
                   <td class="r num muted">{r.seed < 999 ? r.seed : ""}</td>
                   {Array.from({ length: n }, (_, k) =>
@@ -1462,7 +1546,7 @@ function LiveTab({ model }: { model: EventModel }) {
 
 // ---- Live feed --------------------------------------------------------------
 
-function Feed({ snap, live }: { snap: Snapshot; live: LiveState | null }) {
+function Feed({ snap, live, liveId }: { snap: Snapshot; live: LiveState | null; liveId: string | null }) {
   const [open, setOpen] = useState(true);
   const [pick, setPick] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -1496,8 +1580,16 @@ function Feed({ snap, live }: { snap: Snapshot; live: LiveState | null }) {
     <>
       <div class="feed-head">
         <h2>
-          <span class={`dot${live?.fast ? "" : " idle"}`} />
-          Live feed
+          <a
+            class="plink"
+            href={liveId ? `https://live.worldcubeassociation.org/competitions/${liveId}` : "https://live.worldcubeassociation.org/"}
+            target="_blank"
+            rel="noopener"
+            title="Open on WCA Live"
+          >
+            <span class={`dot${live?.fast ? "" : " idle"}`} />
+            Live feed
+          </a>
         </h2>
         <span>{live?.error ? "WCA Live unreachable, retrying" : live?.updatedAt ? `WCA Live · updated ${clock(new Date(live.updatedAt))}` : "Connecting…"}</span>
       </div>

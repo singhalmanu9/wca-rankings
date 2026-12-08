@@ -192,8 +192,11 @@
 .oc .kv .k { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
 .oc .kv .v { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .oc .kv .v small { font-size: 12px; font-weight: 500; color: var(--text-2); }
-.oc .points { margin: 10px 0 0; padding-left: 18px; font-size: 13.5px; color: var(--text-2); }
-.oc .points li { margin: 3px 0; }
+.oc .points { margin: 10px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--text-2); }
+.oc .points li { margin: 4px 0; }
+.oc .points label { display: flex; flex-direction: row; gap: 8px; align-items: flex-start; cursor: pointer; }
+.oc .points input { margin: 2px 0 0; flex: none; accent-color: var(--accent); cursor: pointer; }
+.oc .points li.said { color: var(--text-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 60%, transparent); }
 
 .oc .hist { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); gap: 16px; align-items: start; }
 .oc .side { display: flex; flex-direction: column; gap: 14px; }
@@ -359,3 +362,8 @@
   .oc .hide-m { display: none; }
 }
 .oc .holder { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); white-space: normal; }
+
+/* Names and headers that open the WCA site in a new tab. */
+.oc a.plink { color: inherit; text-decoration: none; }
+.oc a.plink:hover { text-decoration: underline; text-underline-offset: 2px; }
+.oc .feed-head h2 a.plink { display: inline-flex; align-items: center; gap: 8px; }
