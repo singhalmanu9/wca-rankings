@@ -33,10 +33,12 @@ export function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
-  // ?oc=<competition> opens the championship dashboard directly.
+  // ?oc=<competition> opens the championship dashboard directly. During the
+  // championship the site opens on it too, unless a rankings link (#...) was followed.
   const [page, setPage] = useState<PageKey>(() => {
     const oc = new URLSearchParams(location.search).get("oc");
-    return oc === null ? "rankings" : oc === SPAIN ? "spain" : "oceanic";
+    if (oc === null) return Date.now() < LAND_ON_OC_UNTIL && !location.hash ? "oceanic" : "rankings";
+    return oc === SPAIN ? "spain" : "oceanic";
   });
   const [picked, setPickedState] = useState<string[]>(loadColumns);
   const [columnsOpen, setColumnsOpen] = useState(false);
@@ -138,6 +140,8 @@ function AiPage({ onBack }: { onBack: () => void }) {
 
 /** The dashboard's live test run, kept in the page menu. */
 const SPAIN = "SpanishChampionship2026";
+/** Open the site on the Oceanic Championship dashboard until the end of its last day (Sun 13 Dec, Auckland). */
+const LAND_ON_OC_UNTIL = Date.parse("2026-12-14T00:00:00+13:00");
 
 /** The championship dashboard, fetched the first time it's opened. */
 function OceanicPage({ comp }: { comp?: string }) {
