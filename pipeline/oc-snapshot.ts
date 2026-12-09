@@ -182,6 +182,12 @@ async function main() {
   await readTsv(table("persons"), (c, k) => {
     if (c[k.sub_id!] === "1") persons.set(c[k.wca_id!]!, { name: c[k.name!]!, iso2: countries.get(c[k.country_id!]!)?.iso2 ?? "" });
   });
+  // Registration is live and the export is up to a day old: a competitor's
+  // current name (after a name change, say) wins everywhere it shows.
+  for (const p of registrants) {
+    const known = p.wcaId && persons.get(p.wcaId);
+    if (known) known.name = p.name;
+  }
 
   // ---- Results up to day 0: registrants' rounds, championship finals, records, PRs ----
   // Only competitions that started by day 0 count, so a past competition (a demo)
